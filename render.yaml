@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: aitzaz-dialer-pro-api
+    runtime: node
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    disk:
+      name: dialer-data
+      mountPath: /opt/render/project/src/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_FILE
+        value: /opt/render/project/src/data/dialer.sqlite
+      - key: PORT
+        value: 10000
+      - key: APP_API_KEY
+        generateValue: true
+      - key: TELNYX_API_KEY
+        sync: false
+      - key: TELNYX_CONNECTION_ID
+        value: "3109497041445717938"
+      - key: TELNYX_FROM_NUMBER
+        sync: false
+      - key: TELNYX_PUBLIC_KEY
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: AGENT_TRANSFER_NUMBER
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
