@@ -4,7 +4,7 @@ This repository preserves the existing AITZAZ DIALER PRO browser UI and provides
 
 ## Current production-readiness status
 
-**Not yet production-live.** The existing `index.html` still uses browser `localStorage` for its visible setup/login, user list, CRM and call logs. The new backend authentication endpoints are implemented, but the current HTML login and user-management screens have not yet been wired to them. Do not treat the visible localStorage login as secure multi-user authentication.
+**Not yet production-live.** The visible `index.html` login, logout, account creation and account enable/disable now use the server-managed authentication endpoints. Existing CRM, campaigns, call logs, agent presence and settings still use browser `localStorage`; they are not yet shared across users or devices. The local data is not a server-side authorization boundary. Do not treat the app as a finished shared multi-user CRM.
 
 The backend supports:
 - bcrypt-hashed server-side user passwords
@@ -83,8 +83,8 @@ Existing operational endpoints accept either a valid user session with appropria
 
 ## Remaining work before production
 
-- Wire the existing HTML login, logout and user-management screens to the new backend authentication endpoints.
-- Migrate local browser users and CRM data to shared server-side storage; the current UI data is still local.
+- Migrate local browser CRM, campaigns, call logs, settings and agent presence to shared server-side storage; these records are still local.
+- Verify frontend/API deployment origins, cookies and CORS settings in the actual hosting environment.
 - Add automated authentication tests for login, logout, expiry, CSRF, disabled accounts and role denials.
 - Complete browser-to-backend integration tests and Telnyx test-call/webhook verification.
 - Implement browser agent WebRTC/SIP softphone and multi-agent ringing/queue if required.
