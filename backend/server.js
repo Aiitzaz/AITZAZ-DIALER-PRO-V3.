@@ -101,14 +101,20 @@ function readCookie(req,name){
  }
  return '';
 }
-function setSessionCookie(res,token){
+function setSessionCookies(res,token,csrf){
  const sameSite=COOKIE_SAME_SITE==='none'?'None':COOKIE_SAME_SITE==='strict'?'Strict':'Lax';
  const secure=COOKIE_SECURE?' Secure':'';
- res.setHeader('Set-Cookie',`${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${SESSION_TTL_SECONDS}${secure}`);
+ res.setHeader('Set-Cookie',[
+  `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${SESSION_TTL_SECONDS}${secure}`,
+  `aitzaz_csrf=${encodeURIComponent(csrf)}; Path=/; SameSite=${sameSite}; Max-Age=${SESSION_TTL_SECONDS}${secure}`
+ ]);
 }
-function clearSessionCookie(res){
+function clearSessionCookies(res){
  const secure=COOKIE_SECURE?' Secure':'';
- res.setHeader('Set-Cookie',`${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
+ res.setHeader('Set-Cookie',[
+  `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`,
+  `aitzaz_csrf=; Path=/; SameSite=Lax; Max-Age=0${secure}`
+ ]);
 }
 function issueSession(user,res){
  const token=crypto.randomBytes(32).toString('base64url');
@@ -116,7 +122,7 @@ function issueSession(user,res){
  const now=Math.floor(Date.now()/1000);
  db.prepare('INSERT INTO auth_sessions(user_id,token_hash,csrf_hash,expires_at,last_seen_at) VALUES(?,?,?,?,?)')
   .run(user.id,sha256(token),sha256(csrf),now+SESSION_TTL_SECONDS,now);
- setSessionCookie(res,token);
+ setSessionCookies(res,token,csrf);
  return csrf;
 }
 
@@ -151,7 +157,8 @@ function auth(req,res,next){
  req.authMethod='session';
  if(!['GET','HEAD','OPTIONS'].includes(req.method)){
   const supplied=req.get('x-csrf-token')||'';
-  if(!safeEqual(sha256(supplied),row.csrf_hash)) return res.status(403).json({error:'Invalid CSRF token'});
+  const csrfCookie=readCookie(req,'aitzaz_csrf');
+  if(!safeEqual(supplied,csrfCookie) || !safeEqual(sha256(supplied),row.csrf_hash)) return res.status(403).json({error:'Invalid CSRF token'});
  }
  db.prepare('UPDATE auth_sessions SET last_seen_at=? WHERE id=?').run(now,row.session_id);
  next();
@@ -206,11 +213,11 @@ app.post('/api/v1/auth/login',authLimiter,(req,res)=>{
 });
 app.get('/api/v1/auth/me',auth,(req,res)=>{
  if(req.authMethod!=='session') return res.status(400).json({error:'Use a user session for this endpoint'});
- res.json({user:req.authUser,csrf_token:null});
+ res.json({user:req.authUser,csrf_token:readCookie(req,'aitzaz_csrf')});
 });
 app.post('/api/v1/auth/logout',auth,(req,res)=>{
  if(req.authMethod==='session') db.prepare('DELETE FROM auth_sessions WHERE id=?').run(req.authSession.session_id);
- clearSessionCookie(res);
+ clearSessionCookies(res);
  res.json({ok:true});
 });
 app.get('/api/v1/auth/users',auth,requireRole('Admin'),(req,res)=>{
