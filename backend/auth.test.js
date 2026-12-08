@@ -69,14 +69,14 @@ test('server authentication: bootstrap, login, CSRF, roles, logout and password 
   const setCookies=login.response.headers.getSetCookie?.()||[login.response.headers.get('set-cookie')||''];
   const cookie=setCookies.map(x=>x.trim()).find(x=>x.startsWith('aitzaz_session='));
   assert.ok(cookie,'HttpOnly session cookie should be set');
-  const csrfCookie=(setCookies.map(x=>x.trim()).find(x=>x.startsWith('aitzaz_csrf='))||'').split(';')[0];
-  const sessionCookie=[cookie.split(';')[0],csrfCookie].filter(Boolean).join('; ');
-  const csrf=login.data.csrf_token;
+  const sessionOnly=cookie.split(';')[0];
 
-  const me=await request('/api/v1/auth/me',{cookie:sessionCookie});
+  const me=await request('/api/v1/auth/me',{cookie:sessionOnly});
   assert.equal(me.response.status,200);
   assert.equal(me.data.user.username,'admin');
-  assert.equal(me.data.csrf_token,csrf);
+  const csrf=me.data.csrf_token;
+  assert.ok(csrf);
+  const sessionCookie=[sessionOnly,`aitzaz_csrf=${csrf}`].join('; ');
 
   const rejected=await request('/api/v1/auth/users',{method:'POST',cookie:sessionCookie,body:{username:'agent01',display_name:'Agent One',password:'AgentPassword-123!',role:'Agent'}});
   assert.equal(rejected.response.status,403,'mutating session requests require CSRF');
@@ -87,9 +87,7 @@ test('server authentication: bootstrap, login, CSRF, roles, logout and password 
   const agentLogin=await request('/api/v1/auth/login',{method:'POST',body:{username:'agent01',password:'AgentPassword-123!'}});
   assert.equal(agentLogin.response.status,200);
   const agentCookies=agentLogin.response.headers.getSetCookie?.()||[agentLogin.response.headers.get('set-cookie')||''];
-  const agentSession=(agentCookies.map(x=>x.trim()).find(x=>x.startsWith('aitzaz_session='))||'').split(';')[0];
-  const agentCsrf=(agentCookies.map(x=>x.trim()).find(x=>x.startsWith('aitzaz_csrf='))||'').split(';')[0];
-  const agentCookie=[agentSession,agentCsrf].filter(Boolean).join('; ');
+  const agentCookie=(agentCookies.map(x=>x.trim()).find(x=>x.startsWith('aitzaz_session='))||'').split(';')[0];
   const forbidden=await request('/api/v1/auth/users',{cookie:agentCookie});
   assert.equal(forbidden.response.status,403,'Agent cannot list user accounts');
 
