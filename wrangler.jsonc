@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "aitzaz-dialer-pro-api",
+  "main": "backend/worker.js",
+  "compatibility_date": "2026-12-08",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "aitzaz-dialer-db",
+      "database_id": "3e30886d-f450-4eb2-b48a-9e3fc37f1fc2",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}
