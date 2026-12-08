@@ -19,3 +19,4 @@ jobs:
       - run: node --check backend/worker.js
       - run: npm install --ignore-scripts
       - run: npx wrangler --version
+      - run: npx wrangler deploy --dry-run
