@@ -63,7 +63,7 @@ const withCors = (response, request, env) => {
 const getUser = (row) => ({ id: row.id, username: row.username, display_name: row.display_name, role: row.role });
 
 async function authenticate(request, env, requireCsrf = false) {
-  const bearer = (request.headers.get("authorization") || "").replace(/^Bearer\\s+/i, "");
+  const bearer = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
   if (env.APP_API_KEY && safeEqual(bearer, env.APP_API_KEY)) {
     return { user: { id: null, username: "service-account", display_name: "Service account", role: "Service" }, sessionId: null, service: true };
   }
@@ -84,7 +84,7 @@ async function authenticate(request, env, requireCsrf = false) {
   return { user: getUser(row), sessionId: row.session_id };
 }
 const requireAdmin = (auth) => auth.user.role === "Admin";
-const authServiceBypass = (request, env) => { const bearer = (request.headers.get("authorization") || "").replace(/^Bearer\\s+/i, ""); return Boolean(env.APP_API_KEY && safeEqual(bearer, env.APP_API_KEY)); };
+const authServiceBypass = (request, env) => { const bearer = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, ""); return Boolean(env.APP_API_KEY && safeEqual(bearer, env.APP_API_KEY)); };
 
 async function ensureInitialAdmin(env) {
   const existing = await env.DB.prepare("SELECT COUNT(*) AS total FROM users").first();
@@ -115,7 +115,7 @@ async function checkLoginLimit(request, env) {
 
 
 const jsonError = (message, status = 400, extra = {}) => json({ error: message, ...extra }, status);
-const phonePattern = /^\\+[1-9]\\d{7,14}$/;
+const phonePattern = /^\+[1-9]\d{7,14}$/;
 const hasRole = (auth, roles) => roles.includes(auth.user.role);
 const telnyxConfigured = (env) => {
   const required = ["TELNYX_API_KEY", "TELNYX_CONNECTION_ID", "TELNYX_FROM_NUMBER", "PUBLIC_BASE_URL", "TELNYX_PUBLIC_KEY"];
