@@ -21,7 +21,7 @@ app.use(cors({
  origin(origin, cb) {
   if (!origin) return cb(null, true);
   if (origins.includes(origin)) return cb(null, true);
-  return cb(new Error('Origin not allowed'));
+  return cb(null, false);
  },
  credentials: true
 }));
