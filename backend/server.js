@@ -109,6 +109,11 @@ function setSessionCookies(res,token,csrf){
   `aitzaz_csrf=${encodeURIComponent(csrf)}; Path=/; SameSite=${sameSite}; Max-Age=${SESSION_TTL_SECONDS}${secure}`
  ]);
 }
+function setCsrfCookie(res,csrf){
+ const sameSite=COOKIE_SAME_SITE==='none'?'None':COOKIE_SAME_SITE==='strict'?'Strict':'Lax';
+ const secure=COOKIE_SECURE?' Secure':'';
+ res.append('Set-Cookie',`aitzaz_csrf=${encodeURIComponent(csrf)}; Path=/; SameSite=${sameSite}; Max-Age=${SESSION_TTL_SECONDS}${secure}`);
+}
 function clearSessionCookies(res){
  const secure=COOKIE_SECURE?' Secure':'';
  res.setHeader('Set-Cookie',[
@@ -213,7 +218,10 @@ app.post('/api/v1/auth/login',authLimiter,(req,res)=>{
 });
 app.get('/api/v1/auth/me',auth,(req,res)=>{
  if(req.authMethod!=='session') return res.status(400).json({error:'Use a user session for this endpoint'});
- res.json({user:req.authUser,csrf_token:readCookie(req,'aitzaz_csrf')});
+ const csrf=crypto.randomBytes(32).toString('base64url');
+ db.prepare('UPDATE auth_sessions SET csrf_hash=? WHERE id=?').run(sha256(csrf),req.authSession.session_id);
+ setCsrfCookie(res,csrf);
+ res.json({user:req.authUser,csrf_token:csrf});
 });
 app.post('/api/v1/auth/logout',auth,(req,res)=>{
  if(req.authMethod==='session') db.prepare('DELETE FROM auth_sessions WHERE id=?').run(req.authSession.session_id);
