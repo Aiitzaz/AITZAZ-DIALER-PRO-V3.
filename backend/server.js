@@ -254,6 +254,13 @@ app.post('/api/v1/auth/users/:id/disable',auth,requireRole('Admin'),(req,res)=>{
  db.prepare('DELETE FROM auth_sessions WHERE user_id=?').run(id);
  res.json({ok:true,disabled:true});
 });
+app.post('/api/v1/auth/users/:id/enable',auth,requireRole('Admin'),(req,res)=>{
+ const id=Number(req.params.id);
+ if(!Number.isSafeInteger(id)||id<=0) return res.status(400).json({error:'Invalid user ID'});
+ const result=db.prepare('UPDATE users SET active=1 WHERE id=?').run(id);
+ if(!result.changes) return res.status(404).json({error:'User not found'});
+ res.json({ok:true,enabled:true});
+});
 
 app.get('/api/v1/status',auth,requireRole('Admin','Supervisor','Service'),(req,res)=>res.json({ok:true,telnyx_configured:telnyxReady(),connection_id:process.env.TELNYX_CONNECTION_ID,from_number:process.env.TELNYX_FROM_NUMBER,transfer_number_configured:Boolean(process.env.AGENT_TRANSFER_NUMBER)}));
 
