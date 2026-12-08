@@ -184,7 +184,7 @@ async function handleOperational(request, env, url, path) {
       body.consent_source || null, body.consent_status === "yes" ? new Date().toISOString() : null).run();
     return json({ id: result.meta.last_row_id }, 201);
   }
-  const dnc = path.match(/^\\/api\\/v1\\/leads\\/(\\d+)\\/dnc$/);
+  const dnc = path.match(/^\/api\/v1\/leads\/(\d+)\/dnc$/);
   if (dnc && method === "POST") {
     const auth = await authenticate(request, env, true);
     if (auth.error) return auth.error;
@@ -206,7 +206,7 @@ async function handleOperational(request, env, url, path) {
     if (lead.dnc || lead.consent_status !== "yes") return jsonError("Call blocked: lead must have documented consent and must not be on DNC", 403);
     try {
       const call = await telnyxRequest(env, "/calls", { connection_id: env.TELNYX_CONNECTION_ID, to: lead.phone,
-        from: env.TELNYX_FROM_NUMBER, webhook_url: `${env.PUBLIC_BASE_URL.replace(/\\/$/, "")}/webhooks/telnyx`,
+        from: env.TELNYX_FROM_NUMBER, webhook_url: `${env.PUBLIC_BASE_URL.replace(/\/$/, "")}/webhooks/telnyx`,
         webhook_url_method: "POST" });
       await env.DB.prepare(`INSERT INTO calls(lead_id,call_control_id,direction,to_number,from_number,state)
         VALUES(?,?,?,?,?,?)`).bind(lead.id, call.call_control_id, "outbound", lead.phone,
