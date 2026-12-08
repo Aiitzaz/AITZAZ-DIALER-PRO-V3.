@@ -133,7 +133,7 @@ if(db.prepare('SELECT COUNT(*) AS count FROM users').get().count===0 && adminUse
 }
 
 function auth(req,res,next){
- const bearer=req.get('authorization')?.replace(/^Bearer\\s+/i,'')||'';
+ const bearer=req.get('authorization')?.replace(/^Bearer\s+/i,'')||'';
  if(apiKey && safeEqual(bearer,apiKey)){
   req.authUser={id:null,username:'service-account',display_name:'Service account',role:'Service'};
   req.authMethod='api-key';
@@ -242,7 +242,7 @@ app.post('/api/v1/auth/users/:id/disable',auth,requireRole('Admin'),(req,res)=>{
 
 app.get('/api/v1/status',auth,requireRole('Admin','Supervisor','Service'),(req,res)=>res.json({ok:true,telnyx_configured:telnyxReady(),connection_id:process.env.TELNYX_CONNECTION_ID,from_number:process.env.TELNYX_FROM_NUMBER,transfer_number_configured:Boolean(process.env.AGENT_TRANSFER_NUMBER)}));
 
-const leadSchema=z.object({name:z.string().min(1).max(120),phone:z.string().regex(/^\\+[1-9]\\d{7,14}$/),consent_status:z.enum(['yes','no','unknown']),consent_source:z.string().max(300).optional()});
+const leadSchema=z.object({name:z.string().min(1).max(120),phone:z.string().regex(/^\+[1-9]\d{7,14}$/),consent_status:z.enum(['yes','no','unknown']),consent_source:z.string().max(300).optional()});
 app.post('/api/v1/leads',auth,requireRole('Admin','Supervisor','Agent','Service'),(req,res)=>{
  const parsed=leadSchema.safeParse(req.body); if(!parsed.success)return res.status(400).json({error:'Invalid lead',issues:parsed.error.issues});
  const x=parsed.data; const result=db.prepare('INSERT INTO leads(name,phone,consent_status,consent_source,consent_at,dnc) VALUES(?,?,?,?,?,0)').run(x.name,x.phone,x.consent_status,x.consent_source||null,x.consent_status==='yes'?new Date().toISOString():null);
@@ -258,13 +258,13 @@ app.post('/api/v1/calls/outbound',auth,requireRole('Admin','Supervisor','Agent',
  if(!lead)return res.status(404).json({error:'Lead not found'});
  if(lead.dnc || lead.consent_status!=='yes')return res.status(403).json({error:'Call blocked: lead must have documented consent and must not be on DNC'});
  try{
-  const call=await telnyx('/calls',{connection_id:process.env.TELNYX_CONNECTION_ID,to:lead.phone,from:process.env.TELNYX_FROM_NUMBER,webhook_url:`${process.env.PUBLIC_BASE_URL.replace(/\\/$/,'')}/webhooks/telnyx`,webhook_url_method:'POST'});
+  const call=await telnyx('/calls',{connection_id:process.env.TELNYX_CONNECTION_ID,to:lead.phone,from:process.env.TELNYX_FROM_NUMBER,webhook_url:`${process.env.PUBLIC_BASE_URL.replace(/\/$/,'')}/webhooks/telnyx`,webhook_url_method:'POST'});
   db.prepare('INSERT INTO calls(lead_id,call_control_id,direction,to_number,from_number,state) VALUES(?,?,?,?,?,?)').run(lead.id,call.call_control_id,'outbound',lead.phone,process.env.TELNYX_FROM_NUMBER,call.call_leg_id?'initiated':'created');
   res.status(202).json({ok:true,call_control_id:call.call_control_id,call_leg_id:call.call_leg_id,call_session_id:call.call_session_id});
  }catch(e){res.status(e.status||502).json({error:'Telnyx call request failed',detail:e.message});}
 });
 
-const transferSchema=z.object({call_control_id:z.string().min(5),to:z.string().regex(/^\\+[1-9]\\d{7,14}$/).optional()});
+const transferSchema=z.object({call_control_id:z.string().min(5),to:z.string().regex(/^\+[1-9]\d{7,14}$/).optional()});
 app.post('/api/v1/calls/transfer',auth,requireRole('Admin','Supervisor','Agent','Service'),async(req,res)=>{
  const p=transferSchema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Valid call_control_id required'});
  const target=p.data.to||process.env.AGENT_TRANSFER_NUMBER;if(!target)return res.status(400).json({error:'Set AGENT_TRANSFER_NUMBER or provide transfer destination'});
