@@ -5,8 +5,17 @@ const CSRF_COOKIE = "aitzaz_csrf";
 const SESSION_TTL = 12 * 60 * 60;
 const encoder = new TextEncoder();
 
-const json = (data, status = 200, headers = {}) =>
-  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", ...headers } });
+const json = (data, status = 200, headers = {}) => {
+  const responseHeaders = new Headers({ "content-type": "application/json; charset=utf-8" });
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === "set-cookie" && Array.isArray(value)) {
+      for (const cookie of value) responseHeaders.append("set-cookie", cookie);
+    } else {
+      responseHeaders.set(key, value);
+    }
+  }
+  return new Response(JSON.stringify(data), { status, headers: responseHeaders });
+};
 
 const sha256 = async (value) => {
   const digest = await crypto.subtle.digest("SHA-256", encoder.encode(value));
