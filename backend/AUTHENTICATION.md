@@ -75,7 +75,7 @@ X-CSRF-Token: <csrf-token>
 
 ## Important integration boundary
 
-The existing `index.html` still contains its legacy localStorage-based setup/login and local user management. It has **not yet been switched over** to these backend endpoints. Until that frontend migration is completed and tested, the new server-side authentication is an available backend capability, not an end-to-end replacement of the visible login screen. Do not treat the legacy localStorage login as secure or use the app for real multi-user production access yet.
+The existing `index.html` login and logout now call these backend endpoints. Admin account creation and enable/disable also use the server API. The browser still stores CRM leads, campaigns, call logs, agent presence and settings in localStorage; those records are not yet shared or protected by server-side per-record authorization. The UI integration has not yet been tested in the deployed hosting environment, so do not treat this as production-ready shared CRM.
 
 The browser must never receive `APP_API_KEY` or `TELNYX_API_KEY`. Do not place either key in HTML, JavaScript bundles, localStorage, or browser requests.
 
