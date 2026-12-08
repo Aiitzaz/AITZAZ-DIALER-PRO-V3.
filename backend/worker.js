@@ -81,6 +81,33 @@ async function authenticate(request, env, requireCsrf = false) {
 }
 const requireAdmin = (auth) => auth.user.role === "Admin";
 
+async function ensureInitialAdmin(env) {
+  const existing = await env.DB.prepare("SELECT COUNT(*) AS total FROM users").first();
+  if (existing?.total > 0) return true;
+  const username = (env.ADMIN_USERNAME || "").trim();
+  const password = env.ADMIN_PASSWORD || "";
+  if (!username || password.length < 12) return false;
+  const hash = await bcrypt.hash(password, 12);
+  try {
+    await env.DB.prepare("INSERT INTO users(username,display_name,password_hash,role) VALUES(?,?,?,'Admin')")
+      .bind(username, username, hash).run();
+  } catch (error) {
+    if (!String(error).includes("UNIQUE")) throw error;
+  }
+  const check = await env.DB.prepare("SELECT COUNT(*) AS total FROM users").first();
+  return check?.total > 0;
+}
+
+async function checkLoginLimit(request, env) {
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  const windowStart = Math.floor(Date.now() / 900000) * 900000;
+  const result = await env.DB.prepare(`INSERT INTO login_attempts(ip,window_start,attempts)
+    VALUES(?,?,1)
+    ON CONFLICT(ip,window_start) DO UPDATE SET attempts=attempts+1
+    RETURNING attempts`).bind(ip, windowStart).first();
+  return (result?.attempts || 0) <= 10;
+}
+
 async function handle(request, env) {
   if (!env.DB) return json({ error: "D1 binding DB is not configured" }, 500);
   const url = new URL(request.url);
@@ -91,6 +118,12 @@ async function handle(request, env) {
   }
 
   if (request.method === "POST" && path === "/api/v1/auth/login") {
+    if (!(await ensureInitialAdmin(env))) {
+      return json({ error: "Admin is not initialized. Set ADMIN_USERNAME and ADMIN_PASSWORD (minimum 12 characters) in Worker secrets." }, 503);
+    }
+    if (!(await checkLoginLimit(request, env))) {
+      return json({ error: "Too many login attempts. Try again in 15 minutes." }, 429);
+    }
     const body = await request.json().catch(() => null);
     if (!body || typeof body.username !== "string" || typeof body.password !== "string" || !body.username.trim() || !body.password) {
       return json({ error: "Username and password are required" }, 400);
@@ -99,6 +132,9 @@ async function handle(request, env) {
     if (!user || !user.active || !(await bcrypt.compare(body.password, user.password_hash))) {
       return json({ error: "Invalid username or password" }, 401);
     }
+    const ip = request.headers.get("cf-connecting-ip") || "unknown";
+    const windowStart = Math.floor(Date.now() / 900000) * 900000;
+    await env.DB.prepare("DELETE FROM login_attempts WHERE ip=? AND window_start=?").bind(ip, windowStart).run();
     const token = randomToken();
     const csrf = randomToken();
     const now = Math.floor(Date.now() / 1000);
