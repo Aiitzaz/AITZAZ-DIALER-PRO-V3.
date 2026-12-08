@@ -1,21 +1,34 @@
 # AITZAZ DIALER PRO — Real Telephony Build
 
-This package preserves the existing AITZAZ DIALER PRO v1.1 browser UI and adds a secure Node.js backend foundation for Telnyx Call Control.
+This repository preserves the existing AITZAZ DIALER PRO browser UI and provides a Node.js backend for Telnyx Call Control. The backend now includes a server-side authentication foundation; the visible legacy UI migration is still pending.
 
-## Important status — not yet production-live
+## Current production-readiness status
 
-The supplied HTML is the existing **local-first** UI. Its existing users, CRM and call logs still use browser `localStorage`; they are not yet converted into secure shared server-side accounts/database. The backend provides secure API-key protected endpoints for lead registration, outbound calls, DNC suppression, transfer, call status and signed Telnyx webhooks. The existing UI has not yet been wired to these endpoints. Do not use this as a finished production dialer until the remaining integration and tests below are completed.
+**Not yet production-live.** The visible `index.html` login, logout, account creation and account enable/disable now use the server-managed authentication endpoints. Existing CRM, campaigns, call logs, agent presence and settings still use browser `localStorage`; they are not yet shared across users or devices. The local data is not a server-side authorization boundary. Do not treat the app as a finished shared multi-user CRM.
 
-No Telnyx API key, phone number, webhook public key, or paid AI key is included. The previously reported Telnyx SIP Connection ID is prefilled in `.env.example`; it does not itself provide a phone number or authorize calls.
+The backend supports:
+- bcrypt-hashed server-side user passwords
+- opaque HttpOnly sessions with 12-hour expiry
+- session revocation on logout and user disable
+- CSRF protection for cookie-authenticated state changes
+- Admin, Supervisor and Agent role checks
+- rate-limited login
+- a separate optional `APP_API_KEY` for trusted server-to-server integrations
+- Telnyx Call Control, consent/DNC checks, and signed webhook verification
+
+See [backend/AUTHENTICATION.md](backend/AUTHENTICATION.md) for provisioning, cookies, endpoints and the remaining frontend integration boundary.
+
+No real Telnyx API key, phone number, webhook public key, or admin password is included. The SIP Connection ID in the example configuration is not itself a credential and does not authorize calls.
 
 ## Requirements
 
 - Node.js 20 or newer
-- A publicly reachable HTTPS backend URL
-- A Telnyx account with Call Control enabled, an assigned phone number, and an outbound voice profile that permits the destination
-- Telnyx API key and the webhook signing public key from the Telnyx portal
-- A long random `APP_API_KEY`
-- A secure deployment environment with persistent disk for SQLite (or migrate to managed PostgreSQL before multi-instance production)
+- A publicly reachable HTTPS backend URL for production
+- Telnyx Call Control account, assigned phone number, and permitted outbound voice profile
+- Telnyx API key and webhook signing public key, stored only in backend environment variables
+- Initial `ADMIN_USERNAME` and `ADMIN_PASSWORD` environment variables (password minimum 12 characters)
+- Exact frontend origin(s) configured in `ALLOWED_ORIGINS`
+- Persistent disk for SQLite; migrate to managed PostgreSQL before multi-instance production
 
 ## Run locally
 
@@ -28,46 +41,62 @@ npm run check
 npm start
 ```
 
-Open `http://localhost:3000/health`. Health may show missing configuration until the real Telnyx values and public HTTPS URL are configured.
+Open `http://localhost:3000/health`. Set the initial admin credentials before the first start with an empty database. The backend hashes the password and inserts the first Admin account once; later environment changes do not reset it.
 
-## API
+## Authentication API
 
-All `/api/v1/*` endpoints require `Authorization: Bearer <APP_API_KEY>`.
+All paths are prefixed with `/api/v1`.
+
+- `POST /auth/login` — rate-limited username/password login; sets HttpOnly session cookie and returns CSRF token
+- `GET /auth/me` — returns current signed-in user and current CSRF token
+- `POST /auth/logout` — revokes current session; requires CSRF header
+- `GET /auth/users` — Admin-only list of user profiles (never returns password hashes)
+- `POST /auth/users` — Admin-only creation of Supervisor or Agent accounts; passwords require at least 12 characters
+- `POST /auth/users/:id/disable` — Admin-only account disable and session revocation
+
+Cookie-authenticated browser requests must use `credentials: "include"`. For unsafe methods, send the returned CSRF token in `X-CSRF-Token`. After a page reload, call `GET /auth/me` to recover the CSRF token.
+
+Existing operational endpoints accept either a valid user session with appropriate role or the optional server-to-server `APP_API_KEY`. Never expose `APP_API_KEY` or `TELNYX_API_KEY` to browser code.
+
+## Existing operational API
 
 - `GET /health` — basic health/configuration check (does not reveal secrets)
 - `GET /api/v1/status` — protected Telnyx configuration status
 - `POST /api/v1/leads` — create lead with `name`, E.164 `phone`, `consent_status` (`yes`, `no`, `unknown`), optional `consent_source`
-- `POST /api/v1/leads/:id/dnc` — permanently suppress a lead
+- `POST /api/v1/leads/:id/dnc` — suppress a lead
 - `POST /api/v1/calls/outbound` — `{ "lead_id": 123 }`; server blocks leads without recorded consent or marked DNC
-- `POST /api/v1/calls/transfer` — `{ "call_control_id": "...", "to": "+1..." }`; transfer to human destination
-- `GET /api/v1/calls` — recent outbound call records
+- `POST /api/v1/calls/transfer` — transfer an active call to a human destination
+- `GET /api/v1/calls` — recent call records
 - `GET /api/v1/inbound-calls` — recent inbound call records
-- `POST /webhooks/telnyx` — validates Telnyx Ed25519 signature, rejects stale timestamps, deduplicates event IDs, and stores events
+- `POST /webhooks/telnyx` — validates Telnyx Ed25519 signature, rejects stale timestamps, deduplicates event IDs and stores events
 
 ## Telnyx configuration
 
-1. In the Telnyx portal, confirm the existing SIP Connection ID `3109497041445717938` is active.
-2. Obtain a Telnyx API key and configure it only in the backend environment.
+1. Confirm the configured SIP Connection ID is active in the Telnyx portal.
+2. Configure `TELNYX_API_KEY` only in backend environment variables.
 3. Assign a Telnyx phone number and set `TELNYX_FROM_NUMBER` in E.164 format.
 4. Set `PUBLIC_BASE_URL` to the deployed HTTPS backend URL.
-5. Configure the Telnyx Call Control application/webhook to send events to `https://YOUR-BACKEND-DOMAIN/webhooks/telnyx` and copy the corresponding webhook public key to `TELNYX_PUBLIC_KEY`.
-6. Set a human transfer number in `AGENT_TRANSFER_NUMBER`.
-7. Inbound calls are log-only by default. Only after confirming your webhook and transfer destination, set `INBOUND_MODE=ring_agent` to answer and transfer inbound calls to that human number. This is a basic PSTN handoff, not an agent browser softphone.
-8. Use a permitted test destination and test only with consent. Verify the call events arrive and transfer works before any live campaign.
+5. Configure the Telnyx Call Control webhook at `https://YOUR-BACKEND-DOMAIN/webhooks/telnyx` and set its public key in `TELNYX_PUBLIC_KEY`.
+6. Set `AGENT_TRANSFER_NUMBER` for human transfer.
+7. Inbound calls are log-only by default. Only after testing, set `INBOUND_MODE=ring_agent` to enable basic PSTN transfer to the human destination.
+8. Test with a permitted destination and valid consent before any live campaign.
 
-## Not implemented yet
+## Remaining work before production
 
-- Migrating local browser users/CRM to secure server-side authentication and shared database.
-- Wiring the current HTML buttons/login/agent workspace to the backend API.
-- Browser agent WebRTC/SIP softphone and multi-agent ringing/queue. The optional inbound `ring_agent` mode is a simple server-side PSTN transfer only.
-- Live conversational AI audio. The included local scripted AI assistant is not an LLM or telephone voice agent. A real-time AI voice service or self-hosted speech/LLM stack must be selected and configured; hosted AI may incur usage charges.
-- Call recording storage, retention controls, disclosures and access controls.
-- Automated end-to-end tests against a real Telnyx number.
+- Migrate local browser CRM, campaigns, call logs, settings and agent presence to shared server-side storage; these records are still local.
+- Verify frontend/API deployment origins, cookies and CORS settings in the actual hosting environment.
+- Add automated authentication tests for login, logout, expiry, CSRF, disabled accounts and role denials.
+- Complete browser-to-backend integration tests and Telnyx test-call/webhook verification.
+- Implement browser agent WebRTC/SIP softphone and multi-agent ringing/queue if required.
+- Define call-recording retention, disclosures and access controls if recording is added.
+- Use managed PostgreSQL before multi-instance production.
+
+The included scripted browser assistant is not a live telephone AI voice agent.
 
 ## Safety and compliance
 
-Only call contacts with valid documented permission and after checking applicable federal/state DNC rules, consent scope, calling hours, caller-ID requirements and recording disclosure laws. This app is not legal advice. Do not use AI to recommend, sell, determine eligibility for, or enroll customers in ACA/Medicare plans. AI may collect an appointment request; an authorized/licensed human handles plan advice and enrollment.
+Only call contacts with valid documented permission and after checking applicable DNC rules, consent scope, calling hours, caller-ID requirements and recording-disclosure laws. This app is not legal advice. AI may collect an appointment request; an authorized/licensed human must handle insurance plan advice and enrollment.
 
 ## Deployment
 
-A sample `render.yaml` is included. SQLite requires a persistent disk and one backend instance. For a production multi-agent call center, use managed PostgreSQL and a proper role-based authentication/session implementation before adding more instances.
+A sample `render.yaml` is included. Set the initial admin credentials and exact `ALLOWED_ORIGINS` in the hosting dashboard before first login. SQLite requires a persistent disk and one backend instance. Never commit `.env` or real credentials.

@@ -1,0 +1,14 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Local databases and runtime data
+backend/data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# Dependencies and logs
+node_modules/
+npm-debug.log*
