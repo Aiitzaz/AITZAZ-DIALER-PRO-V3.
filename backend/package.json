@@ -4,8 +4,15 @@
   "private": true,
   "description": "Secure Telnyx Call Control backend for AITZAZ DIALER PRO",
   "type": "module",
-  "scripts": {"start": "node server.js", "dev": "node --watch server.js", "check": "node --check server.js"},
-  "engines": {"node": ">=20"},
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "check": "node --check server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "bcryptjs": "^2.4.3",
     "better-sqlite3": "^11.8.1",
