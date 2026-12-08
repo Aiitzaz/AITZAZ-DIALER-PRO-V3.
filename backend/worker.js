@@ -108,6 +108,179 @@ async function checkLoginLimit(request, env) {
   return (result?.attempts || 0) <= 10;
 }
 
+
+const jsonError = (message, status = 400, extra = {}) => json({ error: message, ...extra }, status);
+const phonePattern = /^\\+[1-9]\\d{7,14}$/;
+const hasRole = (auth, roles) => roles.includes(auth.user.role);
+const telnyxConfigured = (env) => {
+  const required = ["TELNYX_API_KEY", "TELNYX_CONNECTION_ID", "TELNYX_FROM_NUMBER", "PUBLIC_BASE_URL", "TELNYX_PUBLIC_KEY"];
+  return required.filter((key) => !env[key] || /REPLACE|YOUR-/.test(env[key]));
+};
+async function telnyxRequest(env, pathname, body) {
+  const response = await fetch(`https://api.telnyx.com/v2${pathname}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${env.TELNYX_API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data?.errors?.[0]?.detail || `Telnyx API returned ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  return data.data || data;
+}
+async function verifyTelnyx(request, env, rawBody) {
+  try {
+    const signature = request.headers.get("telnyx-signature-ed25519");
+    const timestamp = request.headers.get("telnyx-timestamp");
+    if (!signature || !timestamp || !env.TELNYX_PUBLIC_KEY) return false;
+    const ts = Number(timestamp);
+    if (!Number.isFinite(ts) || Math.abs(Date.now() / 1000 - ts) > 300) return false;
+    const keyBytes = Uint8Array.from(atob(env.TELNYX_PUBLIC_KEY), (ch) => ch.charCodeAt(0));
+    if (keyBytes.length !== 32) return false;
+    const key = await crypto.subtle.importKey("raw", keyBytes, { name: "Ed25519" }, false, ["verify"]);
+    const sig = Uint8Array.from(atob(signature), (ch) => ch.charCodeAt(0));
+    const prefix = encoder.encode(`${timestamp}|`);
+    const message = new Uint8Array(prefix.length + rawBody.length);
+    message.set(prefix);
+    message.set(rawBody, prefix.length);
+    return await crypto.subtle.verify({ name: "Ed25519" }, key, sig, message);
+  } catch (error) {
+    console.warn("Telnyx signature verification failed:", error?.message || error);
+    return false;
+  }
+}
+async function handleOperational(request, env, url, path) {
+  const method = request.method;
+  const roles = ["Admin", "Supervisor", "Agent"];
+  if (path === "/api/v1/status" && method === "GET") {
+    const auth = await authenticate(request, env);
+    if (auth.error) return auth.error;
+    if (!hasRole(auth, ["Admin", "Supervisor"])) return jsonError("Insufficient permissions", 403);
+    const missing = telnyxConfigured(env);
+    return json({ ok: true, telnyx_configured: missing.length === 0, missing_configuration: missing,
+      connection_id: env.TELNYX_CONNECTION_ID || null, from_number: env.TELNYX_FROM_NUMBER || null,
+      transfer_number_configured: Boolean(env.AGENT_TRANSFER_NUMBER) });
+  }
+  if (path === "/api/v1/leads" && method === "POST") {
+    const auth = await authenticate(request, env, true);
+    if (auth.error) return auth.error;
+    if (!hasRole(auth, [...roles, "Service"])) return jsonError("Insufficient permissions", 403);
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body.name !== "string" || !body.name.trim() || body.name.length > 120 ||
+        typeof body.phone !== "string" || !phonePattern.test(body.phone) ||
+        !["yes", "no", "unknown"].includes(body.consent_status) ||
+        (body.consent_source !== undefined && (typeof body.consent_source !== "string" || body.consent_source.length > 300))) {
+      return jsonError("Invalid lead details", 400);
+    }
+    const result = await env.DB.prepare(`INSERT INTO leads(name,phone,consent_status,consent_source,consent_at,dnc)
+      VALUES(?,?,?,?,?,0)`).bind(body.name.trim(), body.phone, body.consent_status,
+      body.consent_source || null, body.consent_status === "yes" ? new Date().toISOString() : null).run();
+    return json({ id: result.meta.last_row_id }, 201);
+  }
+  const dnc = path.match(/^\\/api\\/v1\\/leads\\/(\\d+)\\/dnc$/);
+  if (dnc && method === "POST") {
+    const auth = await authenticate(request, env, true);
+    if (auth.error) return auth.error;
+    if (!hasRole(auth, [...roles, "Service"])) return jsonError("Insufficient permissions", 403);
+    const result = await env.DB.prepare("UPDATE leads SET dnc=1,consent_status='no' WHERE id=?").bind(Number(dnc[1])).run();
+    if (!result.meta.changes) return jsonError("Lead not found", 404);
+    return json({ ok: true, dnc: true });
+  }
+  if (path === "/api/v1/calls/outbound" && method === "POST") {
+    const auth = await authenticate(request, env, true);
+    if (auth.error) return auth.error;
+    if (!hasRole(auth, [...roles, "Service"])) return jsonError("Insufficient permissions", 403);
+    const missing = telnyxConfigured(env);
+    if (missing.length) return jsonError("Telnyx is not fully configured", 503, { missing_configuration: missing });
+    const body = await request.json().catch(() => null);
+    if (!body || !Number.isSafeInteger(body.lead_id) || body.lead_id <= 0) return jsonError("lead_id is required", 400);
+    const lead = await env.DB.prepare("SELECT * FROM leads WHERE id=?").bind(body.lead_id).first();
+    if (!lead) return jsonError("Lead not found", 404);
+    if (lead.dnc || lead.consent_status !== "yes") return jsonError("Call blocked: lead must have documented consent and must not be on DNC", 403);
+    try {
+      const call = await telnyxRequest(env, "/calls", { connection_id: env.TELNYX_CONNECTION_ID, to: lead.phone,
+        from: env.TELNYX_FROM_NUMBER, webhook_url: `${env.PUBLIC_BASE_URL.replace(/\\/$/, "")}/webhooks/telnyx`,
+        webhook_url_method: "POST" });
+      await env.DB.prepare(`INSERT INTO calls(lead_id,call_control_id,direction,to_number,from_number,state)
+        VALUES(?,?,?,?,?,?)`).bind(lead.id, call.call_control_id, "outbound", lead.phone,
+        env.TELNYX_FROM_NUMBER, call.call_leg_id ? "initiated" : "created").run();
+      return json({ ok: true, call_control_id: call.call_control_id, call_leg_id: call.call_leg_id,
+        call_session_id: call.call_session_id }, 202);
+    } catch (error) {
+      console.error("Outbound call failed:", error?.message || error);
+      return jsonError("Telnyx call request failed", error.status || 502, { detail: error.message });
+    }
+  }
+  if (path === "/api/v1/calls/transfer" && method === "POST") {
+    const auth = await authenticate(request, env, true);
+    if (auth.error) return auth.error;
+    if (!hasRole(auth, [...roles, "Service"])) return jsonError("Insufficient permissions", 403);
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body.call_control_id !== "string" || body.call_control_id.length < 5 ||
+        (body.to !== undefined && (typeof body.to !== "string" || !phonePattern.test(body.to)))) {
+      return jsonError("Valid call_control_id required", 400);
+    }
+    const target = body.to || env.AGENT_TRANSFER_NUMBER;
+    if (!target) return jsonError("Set AGENT_TRANSFER_NUMBER or provide transfer destination", 400);
+    try {
+      const result = await telnyxRequest(env, `/calls/${encodeURIComponent(body.call_control_id)}/actions/transfer`, { to: target });
+      return json({ ok: true, result });
+    } catch (error) {
+      return jsonError("Transfer request failed", error.status || 502, { detail: error.message });
+    }
+  }
+  if (path === "/webhooks/telnyx" && method === "POST") {
+    const rawBody = new Uint8Array(await request.arrayBuffer());
+    if (!(await verifyTelnyx(request, env, rawBody))) return jsonError("Invalid or expired Telnyx webhook signature", 401);
+    let body;
+    try { body = JSON.parse(new TextDecoder().decode(rawBody)); } catch { return jsonError("Invalid webhook JSON", 400); }
+    const event = body?.data;
+    if (!event || typeof event !== "object") return jsonError("Invalid webhook event", 400);
+    const payload = event.payload || {};
+    const eventId = event.id || null;
+    const eventType = event.event_type || "unknown";
+    const callId = payload.call_control_id || null;
+    try {
+      const saved = await env.DB.prepare(`INSERT OR IGNORE INTO webhook_events(event_id,event_type,call_control_id,payload)
+        VALUES(?,?,?,?)`).bind(eventId, eventType, callId, JSON.stringify(body)).run();
+      if (!saved.meta.changes) return json({ received: true, duplicate: true });
+      if (callId) {
+        const state = payload.state || eventType;
+        await env.DB.prepare("UPDATE calls SET state=?,updated_at=CURRENT_TIMESTAMP WHERE call_control_id=?").bind(state, callId).run();
+        if (eventType === "call.initiated" && payload.direction === "incoming") {
+          await env.DB.prepare(`INSERT OR IGNORE INTO inbound_calls(call_control_id,from_number,to_number,state)
+            VALUES(?,?,?,'ringing')`).bind(callId, payload.from || null, payload.to || null).run();
+          if (env.INBOUND_MODE === "ring_agent" && env.AGENT_TRANSFER_NUMBER) {
+            try {
+              await telnyxRequest(env, `/calls/${encodeURIComponent(callId)}/actions/answer`, {});
+              await telnyxRequest(env, `/calls/${encodeURIComponent(callId)}/actions/transfer`, { to: env.AGENT_TRANSFER_NUMBER });
+              await env.DB.prepare("UPDATE inbound_calls SET state='transferred_to_agent' WHERE call_control_id=?").bind(callId).run();
+            } catch (error) {
+              console.error("Inbound routing failed:", error?.message || error);
+              await env.DB.prepare("UPDATE inbound_calls SET state='routing_failed' WHERE call_control_id=?").bind(callId).run();
+            }
+          }
+        }
+      }
+      return json({ received: true });
+    } catch (error) {
+      console.error("Webhook persistence failed:", error?.message || error);
+      return jsonError("Could not persist webhook event", 500);
+    }
+  }
+  if ((path === "/api/v1/inbound-calls" || path === "/api/v1/calls") && method === "GET") {
+    const auth = await authenticate(request, env);
+    if (auth.error) return auth.error;
+    if (!hasRole(auth, [...roles, "Service"])) return jsonError("Insufficient permissions", 403);
+    const table = path.endsWith("inbound-calls") ? "inbound_calls" : "calls";
+    const { results } = await env.DB.prepare(`SELECT * FROM ${table} ORDER BY id DESC LIMIT 200`).all();
+    return json({ calls: results });
+  }
+  return null;
+}
+
 async function handle(request, env) {
   if (!env.DB) return json({ error: "D1 binding DB is not configured" }, 500);
   const url = new URL(request.url);
@@ -202,8 +375,10 @@ async function handle(request, env) {
     return json({ ok: true, [userAction[2] === "disable" ? "disabled" : "enabled"]: true });
   }
 
-  // Do not silently accept operational endpoints before their D1/Telnyx port is complete.
-  return json({ error: "This endpoint is not yet migrated to Cloudflare D1. The legacy backend remains unchanged." }, 501);
+  const operational = await handleOperational(request, env, url, path);
+  if (operational) return operational;
+  // Unknown routes remain explicit; legacy Express backend is unchanged.
+  return json({ error: "Route not found" }, 404);
 }
 
 export default {
