@@ -63,13 +63,17 @@ const withCors = (response, request, env) => {
 const getUser = (row) => ({ id: row.id, username: row.username, display_name: row.display_name, role: row.role });
 
 async function authenticate(request, env, requireCsrf = false) {
+  const bearer = (request.headers.get("authorization") || "").replace(/^Bearer\\s+/i, "");
+  if (env.APP_API_KEY && safeEqual(bearer, env.APP_API_KEY)) {
+    return { user: { id: null, username: "service-account", display_name: "Service account", role: "Service" }, sessionId: null, service: true };
+  }
   const token = cookies(request)[SESSION_COOKIE];
   if (!token) return { error: json({ error: "Authentication required" }, 401) };
   const now = Math.floor(Date.now() / 1000);
   const row = await env.DB.prepare(`SELECT s.id AS session_id,s.csrf_hash,s.expires_at,u.id,u.username,u.display_name,u.role,u.active
     FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?`).bind(await sha256(token)).first();
   if (!row || !row.active || row.expires_at <= now) return { error: json({ error: "Session expired or invalid" }, 401) };
-  if (requireCsrf) {
+  if (requireCsrf && !authServiceBypass(request, env)) {
     const supplied = request.headers.get("x-csrf-token") || "";
     const csrfCookie = cookies(request)[CSRF_COOKIE] || "";
     if (!safeEqual(supplied, csrfCookie) || !safeEqual(await sha256(supplied), row.csrf_hash)) {
@@ -80,6 +84,7 @@ async function authenticate(request, env, requireCsrf = false) {
   return { user: getUser(row), sessionId: row.session_id };
 }
 const requireAdmin = (auth) => auth.user.role === "Admin";
+const authServiceBypass = (request, env) => { const bearer = (request.headers.get("authorization") || "").replace(/^Bearer\\s+/i, ""); return Boolean(env.APP_API_KEY && safeEqual(bearer, env.APP_API_KEY)); };
 
 async function ensureInitialAdmin(env) {
   const existing = await env.DB.prepare("SELECT COUNT(*) AS total FROM users").first();
@@ -157,7 +162,7 @@ async function handleOperational(request, env, url, path) {
   if (path === "/api/v1/status" && method === "GET") {
     const auth = await authenticate(request, env);
     if (auth.error) return auth.error;
-    if (!hasRole(auth, ["Admin", "Supervisor"])) return jsonError("Insufficient permissions", 403);
+    if (!hasRole(auth, ["Admin", "Supervisor", "Service"])) return jsonError("Insufficient permissions", 403);
     const missing = telnyxConfigured(env);
     return json({ ok: true, telnyx_configured: missing.length === 0, missing_configuration: missing,
       connection_id: env.TELNYX_CONNECTION_ID || null, from_number: env.TELNYX_FROM_NUMBER || null,
