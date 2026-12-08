@@ -66,10 +66,10 @@ test('server authentication: bootstrap, login, CSRF, roles, logout and password 
   assert.equal(login.response.status,200);
   assert.equal(login.data.user.role,'Admin');
   assert.ok(login.data.csrf_token);
-  const setCookie=login.response.headers.get('set-cookie')||'';
-  const cookie=setCookie.split(',').map(x=>x.trim()).find(x=>x.startsWith('aitzaz_session='));
+  const setCookies=login.response.headers.getSetCookie?.()||[login.response.headers.get('set-cookie')||''];
+  const cookie=setCookies.map(x=>x.trim()).find(x=>x.startsWith('aitzaz_session='));
   assert.ok(cookie,'HttpOnly session cookie should be set');
-  const csrfCookie=(setCookie.split(',').map(x=>x.trim()).find(x=>x.startsWith('aitzaz_csrf='))||'').split(';')[0];
+  const csrfCookie=(setCookies.map(x=>x.trim()).find(x=>x.startsWith('aitzaz_csrf='))||'').split(';')[0];
   const sessionCookie=[cookie.split(';')[0],csrfCookie].filter(Boolean).join('; ');
   const csrf=login.data.csrf_token;
 
@@ -86,9 +86,9 @@ test('server authentication: bootstrap, login, CSRF, roles, logout and password 
 
   const agentLogin=await request('/api/v1/auth/login',{method:'POST',body:{username:'agent01',password:'AgentPassword-123!'}});
   assert.equal(agentLogin.response.status,200);
-  const agentSetCookie=agentLogin.response.headers.get('set-cookie')||'';
-  const agentSession=(agentSetCookie.split(',').map(x=>x.trim()).find(x=>x.startsWith('aitzaz_session='))||'').split(';')[0];
-  const agentCsrf=(agentSetCookie.split(',').map(x=>x.trim()).find(x=>x.startsWith('aitzaz_csrf='))||'').split(';')[0];
+  const agentCookies=agentLogin.response.headers.getSetCookie?.()||[agentLogin.response.headers.get('set-cookie')||''];
+  const agentSession=(agentCookies.map(x=>x.trim()).find(x=>x.startsWith('aitzaz_session='))||'').split(';')[0];
+  const agentCsrf=(agentCookies.map(x=>x.trim()).find(x=>x.startsWith('aitzaz_csrf='))||'').split(';')[0];
   const agentCookie=[agentSession,agentCsrf].filter(Boolean).join('; ');
   const forbidden=await request('/api/v1/auth/users',{cookie:agentCookie});
   assert.equal(forbidden.response.status,403,'Agent cannot list user accounts');
