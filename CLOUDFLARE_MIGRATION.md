@@ -5,14 +5,14 @@ This is a migration branch for the existing AITZAZ DIALER PRO project. It does n
 ## What is implemented in this branch
 
 - `wrangler.jsonc` defines the Cloudflare Worker entry point, static asset binding, and D1 database binding.
-- `migrations/0001_initial_schema.sql` creates the D1 tables for leads, calls, Telnyx webhook events, inbound calls, users, authentication sessions, and login throttling.
+- `migrations/0001_initial_schema.sql` creates the D1 tables for leads, calls, Telnyx webhook events, inbound calls, users, authentication sessions, and login throttling. `migrations/0002_crm_lead_fields.sql` adds the CRM metadata columns needed by the existing Leads UI.
 - `backend/worker.js` contains Worker routes for health, login/logout/session recovery, Admin user management, lead creation and DNC marking, outbound call initiation, transfers, inbound-call history, call history, and signed/idempotent Telnyx webhook handling.
 - The Worker serves the root `index.html` through the Cloudflare Assets binding when a non-API GET/HEAD route is not handled by the Worker.
 - The legacy Express backend in `backend/server.js` remains in the repository and is not converted to the Workers runtime by this branch.
 
 ## Important integration limits — not production-ready yet
 
-- The current browser UI still stores CRM leads, campaigns, call logs, agent presence, and settings in browser `localStorage`. These records are not yet synchronized to D1. The Worker lead/call APIs existing does not mean the UI is connected to them.
+- The Leads UI now reads and writes leads through authenticated D1 endpoints and attempts a one-time migration of valid E.164 local leads into D1 at login. The local browser cache remains for display/offline fallback. Campaigns, call logs, agent presence, and settings still remain in `localStorage`.
 - The current Dialer UI uses the browser/device `tel:` handler. It is not wired to the Worker outbound-call endpoint and must not be represented as a working Telnyx dialer.
 - The AI Voice Desk is a guided browser-side workflow, not a connected LLM or telephone voice agent.
 - The UI's agent/account management uses the server authentication endpoints, but presence and CRM permissions/data are not fully server-managed.
@@ -26,7 +26,7 @@ This is a migration branch for the existing AITZAZ DIALER PRO project. It does n
 3. Confirm the exact frontend origin, CORS allow-list, HTTPS, and cookie SameSite/Secure settings.
 4. Review the D1 target and migration SQL. Apply remote migrations only after explicit user approval; do not run remote migrations automatically.
 5. Provision Admin and Telnyx credentials only as Cloudflare Worker secrets. Never put secret values in the browser or repository.
-6. Connect the UI's CRM operations to authenticated D1 endpoints, including list/read/update/delete and server-side authorization, before claiming cloud CRM persistence.
+6. Apply migration `0002_crm_lead_fields.sql` to the intended D1 database, then verify lead list/create/update/delete using the deployed Worker. Campaigns, call logs, agent presence, and settings still need D1 endpoints before full CRM migration can be claimed.
 7. Wire the Dialer UI to the Worker Telnyx call endpoints and test with a controlled, authorized test number before claiming live calling.
 8. Test webhook delivery, replay handling, inbound routing, and failure behavior in a staging setup.
 9. Run a backup/restore test and confirm the rollback path.
