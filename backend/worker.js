@@ -168,6 +168,18 @@ async function handleOperational(request, env, url, path) {
       connection_id: env.TELNYX_CONNECTION_ID || null, from_number: env.TELNYX_FROM_NUMBER || null,
       transfer_number_configured: Boolean(env.AGENT_TRANSFER_NUMBER) });
   }
+  if (path === "/api/v1/leads" && method === "GET") {
+    const auth = await authenticate(request, env);
+    if (auth.error) return auth.error;
+    if (!hasRole(auth, [...roles, "Service"])) return jsonError("Insufficient permissions", 403);
+    const { results } = await env.DB.prepare("SELECT * FROM leads ORDER BY id DESC LIMIT 1000").all();
+    return json({ leads: results.map((lead) => ({
+      id: lead.id, name: lead.name, phone: lead.phone, email: lead.email || "",
+      zip: lead.zip || "", campaign: lead.campaign || "", owner: lead.owner || "",
+      status: lead.status || "New", consent: lead.consent_label || (lead.consent_status === "yes" ? "Yes" : lead.consent_status === "no" ? "No" : "Not verified"),
+      dnc: Boolean(lead.dnc), notes: lead.notes || "", created: lead.created_at
+    })) });
+  }
   if (path === "/api/v1/leads" && method === "POST") {
     const auth = await authenticate(request, env, true);
     if (auth.error) return auth.error;
@@ -175,14 +187,38 @@ async function handleOperational(request, env, url, path) {
     const body = await request.json().catch(() => null);
     if (!body || typeof body.name !== "string" || !body.name.trim() || body.name.length > 120 ||
         typeof body.phone !== "string" || !phonePattern.test(body.phone) ||
-        !["yes", "no", "unknown"].includes(body.consent_status) ||
-        (body.consent_source !== undefined && (typeof body.consent_source !== "string" || body.consent_source.length > 300))) {
+        !["yes", "no", "unknown"].includes(body.consent_status || "unknown")) {
       return jsonError("Invalid lead details", 400);
     }
-    const result = await env.DB.prepare(`INSERT INTO leads(name,phone,consent_status,consent_source,consent_at,dnc)
-      VALUES(?,?,?,?,?,0)`).bind(body.name.trim(), body.phone, body.consent_status,
-      body.consent_source || null, body.consent_status === "yes" ? new Date().toISOString() : null).run();
+    const result = await env.DB.prepare(`INSERT INTO leads(name,phone,email,zip,campaign,owner,status,consent_status,consent_label,consent_source,consent_at,dnc,notes)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(
+      body.name.trim(), body.phone, body.email || null, body.zip || null, body.campaign || null,
+      body.owner || null, body.status || "New", body.consent_status || "unknown",
+      body.consent || "Not verified", body.consent_source || null,
+      (body.consent_status || "unknown") === "yes" ? new Date().toISOString() : null,
+      body.dnc ? 1 : 0, body.notes || null
+    ).run();
     return json({ id: result.meta.last_row_id }, 201);
+  }
+  const leadRoute = path.match(/^\\/api\\/v1\\/leads\\/(\\d+)$/);
+  if (leadRoute && ["PUT", "DELETE"].includes(method)) {
+    const auth = await authenticate(request, env, true);
+    if (auth.error) return auth.error;
+    if (!hasRole(auth, [...roles, "Service"])) return jsonError("Insufficient permissions", 403);
+    const id = Number(leadRoute[1]);
+    if (method === "DELETE") {
+      const result = await env.DB.prepare("DELETE FROM leads WHERE id=?").bind(id).run();
+      return result.meta.changes ? json({ ok: true }) : jsonError("Lead not found", 404);
+    }
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body.name !== "string" || !body.name.trim() || typeof body.phone !== "string" || !phonePattern.test(body.phone)) {
+      return jsonError("Invalid lead details", 400);
+    }
+    const result = await env.DB.prepare(`UPDATE leads SET name=?,phone=?,email=?,zip=?,campaign=?,owner=?,status=?,consent_status=?,consent_label=?,dnc=?,notes=? WHERE id=?`)
+      .bind(body.name.trim(), body.phone, body.email || null, body.zip || null, body.campaign || null,
+        body.owner || null, body.status || "New", body.consent_status || "unknown",
+        body.consent || "Not verified", body.dnc ? 1 : 0, body.notes || null, id).run();
+    return result.meta.changes ? json({ ok: true }) : jsonError("Lead not found", 404);
   }
   const dnc = path.match(/^\/api\/v1\/leads\/(\d+)\/dnc$/);
   if (dnc && method === "POST") {
