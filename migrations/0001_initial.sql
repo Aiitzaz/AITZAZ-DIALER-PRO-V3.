@@ -1,8 +1,6 @@
 -- Initial Cloudflare D1 schema for AITZAZ DIALER PRO.
 -- Apply only after reviewing this migration and confirming the target D1 database.
 
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT NOT NULL COLLATE NOCASE UNIQUE,
