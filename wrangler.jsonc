@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "aitzaz-dialer-pro-api",
+  "name": "aitzaz-dialer-pro-v3",
   "main": "backend/worker.js",
   "compatibility_date": "2026-12-08",
   "d1_databases": [
