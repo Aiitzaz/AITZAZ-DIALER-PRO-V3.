@@ -1,21 +1,37 @@
 # Cloudflare D1 migration status
 
-This is a separate migration branch. The existing Express + better-sqlite3 backend and the authentication PR are intentionally unchanged.
+This is a migration branch for the existing AITZAZ DIALER PRO project. It does not replace or delete the legacy Express + better-sqlite3 backend. Keep this pull request in Draft until the verification checklist below is complete.
 
-## Current state
+## What is implemented in this branch
 
-- `wrangler.jsonc` binds the existing Cloudflare D1 database.
-- `migrations/0001_initial_schema.sql` creates the six existing SQLite tables in D1.
-- `backend/worker.js` now ports health/status, authentication and admin user management, leads/DNC, outbound calls, transfers, inbound-call history, call history, and signed/idempotent Telnyx webhooks to D1. It also preserves the optional bearer service API key.
-- The existing operational endpoints (Telnyx calls, signed webhooks, leads and call history) are NOT yet ported. The Worker deliberately returns HTTP 501 for unported routes rather than pretending they work.
+- `wrangler.jsonc` defines the Cloudflare Worker entry point, static asset binding, and D1 database binding.
+- `migrations/0001_initial_schema.sql` creates the D1 tables for leads, calls, Telnyx webhook events, inbound calls, users, authentication sessions, and login throttling.
+- `backend/worker.js` contains Worker routes for health, login/logout/session recovery, Admin user management, lead creation and DNC marking, outbound call initiation, transfers, inbound-call history, call history, and signed/idempotent Telnyx webhook handling.
+- The Worker serves the root `index.html` through the Cloudflare Assets binding when a non-API GET/HEAD route is not handled by the Worker.
+- The legacy Express backend in `backend/server.js` remains in the repository and is not converted to the Workers runtime by this branch.
 
-## Required before deployment
+## Important integration limits — not production-ready yet
 
-1. Validate the Worker bundle with Wrangler dry-run and add automated runtime tests for login, CSRF, roles, DNC, call requests, and webhook signature verification.
-2. Verify bcryptjs compatibility in the Cloudflare Workers runtime.
-3. Review cross-site cookie and CORS settings against the final frontend origin.
-4. Apply migrations to the remote D1 database only after the schema and target have been reviewed and the user explicitly approves.
-5. Configure secrets in Cloudflare; never commit Telnyx credentials or admin passwords.
-6. Run a controlled staging test before any production cutover.
+- The current browser UI still stores CRM leads, campaigns, call logs, agent presence, and settings in browser `localStorage`. These records are not yet synchronized to D1. The Worker lead/call APIs existing does not mean the UI is connected to them.
+- The current Dialer UI uses the browser/device `tel:` handler. It is not wired to the Worker outbound-call endpoint and must not be represented as a working Telnyx dialer.
+- The AI Voice Desk is a guided browser-side workflow, not a connected LLM or telephone voice agent.
+- The UI's agent/account management uses the server authentication endpoints, but presence and CRM permissions/data are not fully server-managed.
+- A successful Wrangler build or deployment does not prove that login, cookies, D1 operations, Telnyx calling, or webhooks work end-to-end in the deployed environment.
+- The Worker requires a working D1 binding. Admin provisioning requires `ADMIN_USERNAME` and `ADMIN_PASSWORD` Worker secrets. Telnyx operations require the appropriate Telnyx and public webhook configuration secrets. Never commit or share these values in source code, GitHub comments, screenshots, or chat.
 
-Do not deploy this Worker as a replacement backend until the checklist is complete.
+## Required before production use
+
+1. Run automated Worker runtime tests for login, session recovery, logout, CSRF rejection, role checks, DNC enforcement, outbound-call request validation, and Telnyx webhook signature verification.
+2. Verify `bcryptjs` and Ed25519 signature verification in the deployed Cloudflare Workers runtime.
+3. Confirm the exact frontend origin, CORS allow-list, HTTPS, and cookie SameSite/Secure settings.
+4. Review the D1 target and migration SQL. Apply remote migrations only after explicit user approval; do not run remote migrations automatically.
+5. Provision Admin and Telnyx credentials only as Cloudflare Worker secrets. Never put secret values in the browser or repository.
+6. Connect the UI's CRM operations to authenticated D1 endpoints, including list/read/update/delete and server-side authorization, before claiming cloud CRM persistence.
+7. Wire the Dialer UI to the Worker Telnyx call endpoints and test with a controlled, authorized test number before claiming live calling.
+8. Test webhook delivery, replay handling, inbound routing, and failure behavior in a staging setup.
+9. Run a backup/restore test and confirm the rollback path.
+10. Complete an end-to-end staging test before any production cutover.
+
+## Deployment rule
+
+Do not merge this pull request or replace the existing production backend solely because the Worker deploys or `/health` responds. Keep the existing project and backend intact until the above gaps are resolved and the user explicitly approves the production cutover.
