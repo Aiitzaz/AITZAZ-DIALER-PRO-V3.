@@ -1,0 +1,22 @@
+name: Cloudflare Worker checks
+
+on:
+  push:
+    branches:
+      - feature/cloudflare-d1-migration
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  worker-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --check backend/worker.js
+      - run: npm install --ignore-scripts
+      - run: npx wrangler --version
+      - run: npx wrangler deploy --dry-run

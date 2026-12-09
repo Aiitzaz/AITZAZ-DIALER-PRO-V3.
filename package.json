@@ -1,0 +1,18 @@
+{
+  "name": "aitzaz-dialer-pro-cloudflare",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "cf:dev": "wrangler dev",
+    "cf:deploy": "wrangler deploy",
+    "cf:migrate:local": "wrangler d1 migrations apply aitzaz-dialer-db --local",
+    "cf:migrate:remote": "wrangler d1 migrations apply aitzaz-dialer-db --remote",
+    "check:worker": "node --check backend/worker.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
