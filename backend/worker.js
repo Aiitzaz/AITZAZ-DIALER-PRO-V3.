@@ -390,7 +390,14 @@ export default {
   async fetch(request, env) {
     if (!allowedOrigin(request, env)) return json({ error: "Origin is not allowed. Configure ALLOWED_ORIGINS." }, 403);
     try {
-      return withCors(await handle(request, env), request, env);
+      const response = withCors(await handle(request, env), request, env);
+      const url = new URL(request.url);
+      const isFrontendRequest = request.method === "GET" || request.method === "HEAD";
+      const isApiRequest = url.pathname.startsWith("/api/") || url.pathname.startsWith("/webhooks/") || url.pathname === "/health";
+      if (response.status === 404 && isFrontendRequest && !isApiRequest && env.ASSETS) {
+        return await env.ASSETS.fetch(request);
+      }
+      return response;
     } catch (error) {
       console.error("Worker request failed:", error?.message || error);
       return withCors(json({ error: "Internal server error" }, 500), request, env);
