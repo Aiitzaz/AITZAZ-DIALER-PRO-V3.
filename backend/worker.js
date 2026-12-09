@@ -200,7 +200,7 @@ async function handleOperational(request, env, url, path) {
     ).run();
     return json({ id: result.meta.last_row_id }, 201);
   }
-  const leadRoute = path.match(/^\\/api\\/v1\\/leads\\/(\\d+)$/);
+  const leadRoute = path.match(/^\/api\/v1\/leads\/(\d+)$/);
   if (leadRoute && ["PUT", "DELETE"].includes(method)) {
     const auth = await authenticate(request, env, true);
     if (auth.error) return auth.error;
