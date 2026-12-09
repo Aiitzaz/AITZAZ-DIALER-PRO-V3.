@@ -55,7 +55,7 @@ const withCors = (response, request, env) => {
   const headers = new Headers(response.headers);
   headers.set("access-control-allow-origin", origin);
   headers.set("access-control-allow-credentials", "true");
-  headers.set("access-control-allow-methods", "GET,POST,OPTIONS");
+  headers.set("access-control-allow-methods", "GET,POST,PUT,DELETE,OPTIONS");
   headers.set("access-control-allow-headers", "Content-Type,X-CSRF-Token,Authorization");
   headers.append("vary", "Origin");
   return new Response(response.body, { status: response.status, headers });
